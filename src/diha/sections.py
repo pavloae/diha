@@ -99,16 +99,19 @@ class ReinforcementConcreteSectionBase:
     def _get_limits_strain(self, spp):
         """
             Obtiene las deformaciones límites del hormigón y el acero en función de una relación lineal de un parámetro
-            que varía desde 0, para el plano de compresión pura, hasta 1 para el plano de tracción sin excentricidad.
+            que varía desde 0, para el plano de tracción pura, hasta 1 para el plano de compresión sin excentricidad.
 
         @param spp: Un valor real entre 0 y 1
         @return: Las deformaciónes específicas del hormigón y el acero correspondientes al plano límite
         """
-        domain = self.steel.limit_strain - self.concrete.limit_strain
-        t = 2 * domain * spp
+        if spp > 1.0 or spp < 0.0:
+            raise ValueError("spp debe estar entre 0 y 1")
 
-        strain_concrete = self.concrete.limit_strain if t < domain else t - domain + self.concrete.limit_strain
-        strain_steel = t + self.concrete.limit_strain if t < domain else self.steel.limit_strain
+        domain = 2 * (self.steel.limit_strain - self.concrete.limit_strain)
+        slope = -domain
+
+        strain_concrete = slope * spp + self.steel.limit_strain if spp < .5 else self.concrete.limit_strain
+        strain_steel = self.steel.limit_strain if spp < .5 else slope * spp + self.concrete.limit_strain + domain
 
         return float(strain_concrete), float(strain_steel)
 
@@ -262,25 +265,25 @@ class ReinforcementConcreteSectionBase:
             Es decir, determina el plano que define el punto donde se intersectan la recta de ee = M / N con la curva
             del diagrama de interacción para una flexión oblicua determinada por theta_me.
 
-            La parametrización de los distintos planos límites que van desde spp=0 para la sección sometida a compresión
-            pura, hasta spp=1 para la sección sometida a tracción pura, determina una excentricidad de las fuerzas
+            La parametrización de los distintos planos límites que van desde spp=0 para la sección sometida a tracción
+            pura, hasta spp=1 para la sección sometida a compresión pura, determina una excentricidad de las fuerzas
             internas que varía en función de dicho parámetro. Siendo:
 
-            ee(spp=0) = 0           (Para el caso de compresión pura)
+            ee(spp=0) = 0           (Para el caso de tracción pura)
 
-            ee(spp<spp_lim) < 0     (Tramo continuo de la función)
+            ee(spp<spp_lim) > 0     (Tramo continuo de la función)
+
+            lim ee(spp) = +∞        (Para el caso de flexión pura desde la tracción)
+              spp->-spp_lim
+
+                ------ Discontinuidad de la función en spp_lim cuando N=0 ----------
 
             lim ee(spp) = -∞        (Para el caso de flexión pura desde la compresión)
               spp->+spp_lim
 
-                ------ Discontinuidad de la función en spp_lim cuando N=0 ----------
+            ee(spp>spp_lim) < 0     (Tramo continuo de la función)
 
-            lim ee(spp) = +∞        (Para el caso de flexión pura desde la tracción)
-              spp->+spp_lim
-
-            ee(spp>spp_lim) > 0     (Tramo continuo de la función)
-
-            ee(spp=1) = 0           (Para el caso de tracción pura)
+            ee(spp=1) = 0           (Para el caso de compresiónn pura)
 
             El cálculo del plano se realiza mediante el método de la bisección, utilizando como extremos iniciales los
             planos de compresión y tracción pura.
@@ -289,7 +292,7 @@ class ReinforcementConcreteSectionBase:
                     excentricidad será positivo con una fuerza de tracción y negativo con una fuerza de compresión.
         @param theta_me: Ángulo que forma el vector de momentos exteriores con el eje "z" positivo. [rad]
         @param spp_inf: El parámetro que define el plano de deformación inferior. Un número real entre 0 y 1.
-        @param spp_sup: El parámetro que define el plano de deformación inferior. Un número real entre ssp_inf y 1.
+        @param spp_sup: El parámetro que define el plano de deformación superior. Un número real entre ssp_inf y 1.
         @param iteration: El número iteración actual
         @param max_iterations: El número máximo de iteraciones permitidas
         """
@@ -343,10 +346,10 @@ class ReinforcementConcreteSectionBase:
         # Se realiza una comparación doble debido a la discontinuidad de la función para determinar si el parámetro
         # medio se utilizará como límite superior o inferior en la siguiente iteración
         elif ee < 0 and (ei < ee or ei > 0) or ee > 0 and (ee >= ei >= 0):
-            spp_sup = spp_mid
+            spp_inf = spp_mid
 
         else:
-            spp_inf = spp_mid
+            spp_sup = spp_mid
 
         self.set_limit_plane_by_eccentricity(
             ee, theta_me, spp_inf=spp_inf, spp_sup=spp_sup, iteration=iteration, max_iterations=max_iterations

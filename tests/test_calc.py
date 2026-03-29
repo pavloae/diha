@@ -116,11 +116,11 @@ class TestReinforcementConcreteSection(TestCase):
 
     def test_get_limit_strains(self):
         section = get_section_1()
-        self.assertAlmostEqual((-0.003, -0.003), section._get_limits_strain(0))
-        self.assertAlmostEqual((-0.003, 0.001), section._get_limits_strain(.25))
-        self.assertAlmostEqual((-0.003, 0.005), section._get_limits_strain(.5))
-        self.assertAlmostEqual((0.001, 0.005), section._get_limits_strain(.75))
-        self.assertAlmostEqual((0.005, 0.005), section._get_limits_strain(1))
+        np.testing.assert_allclose((0.005, 0.005), section._get_limits_strain(.0), atol=1e-7)
+        np.testing.assert_allclose((0.001, 0.005), section._get_limits_strain(.25), atol=1e-7)
+        np.testing.assert_allclose((-0.003, 0.005), section._get_limits_strain(.5), atol=1e-7)
+        np.testing.assert_allclose((-0.003, 0.001), section._get_limits_strain(.75), atol=1e-7)
+        np.testing.assert_allclose((-0.003, -0.003), section._get_limits_strain(1.0), atol=1e-7)
 
     def test_get_farthest_fiber(self):
         section = get_section_2()
