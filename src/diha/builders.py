@@ -1,9 +1,8 @@
 import json
 
-from diha.calc import ReinforcementConcreteSectionBase
 from diha.fibers import RoundFiber
 from diha.materials import SteelMaterial, ConcreteMaterial
-from diha.sections import RectangularRCSectionBase
+from diha.sections import RectangularRCSectionBase, ReinforcementConcreteSectionBase
 
 
 class SectionBuilder:

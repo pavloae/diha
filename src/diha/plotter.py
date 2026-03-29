@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 
 logger = logging.getLogger(__name__)
 
-from diha.calc import ReinforcementConcreteSectionBase
+from diha.sections import ReinforcementConcreteSectionBase
 
 
 def plot_section(section: ReinforcementConcreteSectionBase, file=None):
