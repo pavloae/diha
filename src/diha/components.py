@@ -27,6 +27,10 @@ class Force:
         self.Mz = Mz
 
     @property
+    def mod(self):
+        return np.linalg.norm([self.N, self.My, self.Mz])
+
+    @property
     def M(self):
         return np.array([0, self.My, self.Mz])
 
@@ -43,6 +47,10 @@ class Force:
         if not math.isclose(0.0, self.mod_M, abs_tol=self.atol, rel_tol=self.rtol):
             return calc_angle_yz(np.array([0, 0, 1]), self.M)
         return None
+
+    @property
+    def alpha(self):
+        return math.atan2(self.mod_M, self.N)
 
     @property
     def e(self):
