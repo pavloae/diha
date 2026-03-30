@@ -430,7 +430,7 @@ class ReinforcementConcreteSectionBase:
         return forces
 
     def get_rel(self, force):
-        return force.N / self.get_design_force(force).N
+        return force.mod / self.get_design_force(force).mod
 
 
 class RectangularRCSectionBase(ReinforcementConcreteSectionBase):
