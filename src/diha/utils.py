@@ -31,21 +31,18 @@ def calc_angle_yz(u, v):
         ValueError: Los vectores deben tener una componente en el plano yz no nula
     """
 
-    up = np.array([0, *u[1:]])
-    vp = np.array([0, *v[1:]])
+    uy, uz = u[1], u[2]
+    vy, vz = v[1], v[2]
 
-    norm_u = np.linalg.norm(up)
-    norm_v = np.linalg.norm(vp)
-
-    if norm_u == 0 or norm_v == 0:
+    if uy == uz == 0 or vy == vz == 0:
         raise ValueError('Los vectores deben tener una componente en el plano yz no nula')
 
-    un = up / norm_u
-    vn = vp / norm_v
+    # Ángulo absoluto de cada vector en el plano YZ
+    ang_u = math.atan2(uz, uy)
+    ang_v = math.atan2(vz, vy)
 
-    theta = np.arccos(np.dot(un, vn))
-
-    return float(theta if np.cross(un, vn)[0] >= 0 else 2 * np.pi - theta)
+    # La diferencia normalizada a [0, 2*pi)
+    return (ang_v - ang_u) % (2 * math.pi)
 
 def norm_ang(ang):
     """

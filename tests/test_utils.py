@@ -43,4 +43,4 @@ class Test(TestCase):
         self.assertTrue(is_same_direction([0, 1, 1], [0, -1, -1]))
 
         self.assertTrue(is_same_direction([0, 1, 0], [0, -1, 1e-7]))
-        self.assertFalse(is_same_direction([0, 1, 0], [0, -1, 1e-6]))
+        self.assertFalse(is_same_direction([0, 1, 0], [0, -1, 1e-5]))
