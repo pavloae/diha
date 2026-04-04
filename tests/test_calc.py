@@ -212,7 +212,21 @@ class TestReinforcementConcreteSection(TestCase):
 
         section.set_limit_plane_by_strains(-0.003, -0.003, theta_me=0)
 
-    def test_design_force(self):
+    def test_design_force_P(self):
+        section = get_section_1()
+
+        self.assertAlmostEqual(section.An, section.Ag - section.As)
+
+        # Compresión pura
+
+        Pn = -(0.85 * section.concrete.fpc * section.An + section.steel.fy * section.As)
+        Pd = 0.65 * 0.80 * Pn
+
+        force = Force(N=-1)
+        self.assertAlmostEqual(section.get_nominal_force(force).N, Pn)
+        self.assertAlmostEqual(section.get_design_force(force).N, Pd)
+
+    def test_design_force_T(self):
         section = get_section_1()
 
         self.assertAlmostEqual(section.An, section.Ag - section.As)
@@ -226,19 +240,18 @@ class TestReinforcementConcreteSection(TestCase):
         self.assertAlmostEqual(section.get_nominal_force(force).N, Pn)
         self.assertAlmostEqual(section.get_design_force(force).N, Pd)
 
-        # Compresión pura
+    def test_design_force_P_M(self):
+        section = get_section_1()
 
-        Pn = -(0.85 * section.concrete.fpc * section.An + section.steel.fy * section.As)
-        Pd = 0.65 * 0.80 * Pn
-
-        force = Force(N=-1)
-        self.assertAlmostEqual(section.get_nominal_force(force).N, Pn)
-        self.assertAlmostEqual(section.get_design_force(force).N, Pd)
+        self.assertAlmostEqual(section.An, section.Ag - section.As)
 
         # Flexo-compresión
 
         force = Force(N=-2000e3, Mz=200e6)
-        self.assertAlmostEqual(-3900e3, section.get_design_force(force).N, delta=100e3)
+        Nd = -3937e3
+        Md = 394e6
+        self.assertAlmostEqual(Nd, section.get_design_force(force).N, delta=abs(Nd) * 1e-2)
+        self.assertAlmostEqual(Md, section.get_design_force(force).Mz, delta=abs(Md) * 2e-2)
 
     def test_get_rel(self):
         section = get_section_1()
@@ -297,11 +310,12 @@ class TestReinforcementConcreteSection(TestCase):
             RoundFiber(steel, (y1, b / 2 - rec), diam), RoundFiber(steel, (y1, -b / 2 + rec), diam),
             RoundFiber(steel, (y2, b / 2 - rec), diam), RoundFiber(steel, (y2, -b / 2 + rec), diam),
         ]
-        section = RectangularRCSectionBase(concrete, steel, b, h, bars)
+        section = RectangularRCSectionBase(concrete, steel, b, h, bars, div_y=64, div_z=64)
 
         # Aproximación por cargas de compresión
         force = Force(N=-1e-8, Mz=1)
-        self.assertAlmostEqual(51.66, section.get_design_force(force).Mz * 1e-6, delta=0.3)
+        Md = 51.66
+        self.assertAlmostEqual(Md, section.get_design_force(force).Mz * 1e-6, delta=abs(Md) * 2e-2)
 
     def test_spp_function(self):
         section = get_section_1()

@@ -1,5 +1,6 @@
 import logging
 import math
+from collections import deque
 from typing import List, Optional
 
 import numpy as np
@@ -95,6 +96,8 @@ class ReinforcementConcreteSectionBase:
         for fiber in self.concrete_fibers:
             fiber.strain = self.strain_plane.get_strain(fiber.center)
             self.force_i += fiber.force
+
+        return self.force_i
 
     def _get_limits_strain(self, spp):
         """
@@ -355,6 +358,75 @@ class ReinforcementConcreteSectionBase:
             ee, theta_me, spp_inf=spp_inf, spp_sup=spp_sup, iteration=iteration, max_iterations=max_iterations
         )
 
+    def set_limit_plane_by_force(self, fu: Force, max_iterations=None):
+        """
+        Determina el plano límite que equilibra la dirección y excentricidad de la fuerza target.
+        Utiliza productos cruz para minimizar el error angular y bisección para la excentricidad.
+        """
+        max_iter = max_iterations or self.max_iterations
+
+        theta_digits = 8
+        alpha_digits = 8
+
+        # 1. Parámetros iniciales de búsqueda
+        spp_inf, spp_sup = 0.0, 1.0
+        # Semilla inicial para el ángulo del eje neutro: la dirección del momento target
+        theta_u = round(fu.theta_M or 0.0, theta_digits)
+        theta_n = theta_u
+        alpha_u = round(fu.alpha, alpha_digits)
+
+        theta_tol_rad = 1e-2 * np.pi / 180 # Aprox 1 grados
+        alpha_tol_rad = 1e-2 * np.pi / 180
+
+        history = deque(maxlen=4)
+
+        for i in range(max_iter):
+
+            self.build(force=True)
+
+            # Determinación del parámetro spp de cálculo y las deformaciones límites
+            spp_mid = (spp_inf + spp_sup) / 2.0
+            strain_c, strain_s = self._get_limits_strain(spp_mid)
+
+            # Determinación del plano límite y la fuerza interna
+            self.strain_plane.theta_n = theta_n
+            self.strain_plane.kappa, self.strain_plane.xo = self._get_params(strain_c, strain_s)
+            fn = self._calc_force_i()
+
+            state = (int(fn.N * 100), int(fn.My * 100), int(fn.Mz * 100))
+
+            theta = round(fn.theta_M or 0.0, theta_digits)
+            # Diferencia mínima con signo en el rango (-pi, pi]
+            delta_theta = (theta - theta_u + np.pi) % (2 * np.pi) - np.pi
+
+            alpha = round(fn.alpha, alpha_digits)
+            # Error de excentricidad (Alpha) - Plano N-M_mod
+            delta_alpha = alpha - alpha_u  # [-pi, pi]
+
+            print(f"spp_mid={spp_mid:.7f} [{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - state={state}")
+            print(self._max_strain_steel)
+            # Condiciones de parada por precisión: Si ambos ángulo difieren en menos de la tolerancia especificada
+            if abs(delta_theta) < theta_tol_rad and abs(delta_alpha) < alpha_tol_rad:
+                return self.force_i
+
+            # Condición de parada por estancamiento
+            if state in history:
+                if abs(delta_theta) < theta_tol_rad * 10 and abs(delta_alpha) < alpha_tol_rad * 10:
+                    return self.force_i
+                raise StopIteration(f"Estancamiento crítico: delta_alpha={delta_alpha:.2e}")
+            history.append(state)
+
+            if abs(delta_theta) >= theta_tol_rad:
+                theta_n = (theta_n - delta_theta) % (2 * np.pi)
+
+            # Bisección del umbral de spp en función del alpha obtenido
+            if alpha < alpha_u:
+                spp_inf = spp_mid  # Aumentamos spp para ir hacia compresión
+            else:
+                spp_sup = spp_mid  # Reducimos spp para ir hacia tracción
+
+        raise StopIteration("Se alcanzó el máximo de iteraciones")
+
     # Forces
 
     def get_Pd_max(self):
@@ -388,7 +460,7 @@ class ReinforcementConcreteSectionBase:
         theta = force.theta_M or 0.0
 
         if ee != 0:
-            self.set_limit_plane_by_eccentricity(ee, theta)
+            self.set_limit_plane_by_force(force)
         elif force.N > 0:
             self.set_limit_plane_by_strains(self.steel.limit_strain, self.steel.limit_strain, 0.0)
         else:
