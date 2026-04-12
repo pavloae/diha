@@ -99,7 +99,7 @@ class ReinforcementConcreteSectionBase:
 
         return self.force_i
 
-    def _get_limits_strain(self, spp):
+    def get_limits_strain(self, spp):
         """
             Obtiene las deformaciones límites del hormigón y el acero en función de una relación lineal de un parámetro
             que varía desde 0, para el plano de tracción pura, hasta 1 para el plano de compresión sin excentricidad.
@@ -197,7 +197,7 @@ class ReinforcementConcreteSectionBase:
                 self._As += fiber.area
         return self._As
 
-    def phi(self):
+    def phi(self) -> float:
         """
             Calcula el factor de seguridad en función del plano límite de deformación.
 
@@ -209,7 +209,7 @@ class ReinforcementConcreteSectionBase:
         elif self._max_strain_steel <= 0.002:
             return 0.65
         else:
-            return np.interp(self._max_strain_steel, [0.002, 0.005], [0.65, 0.90])
+            return float(np.interp(self._max_strain_steel, [0.002, 0.005], [0.65, 0.90]))
 
     # Limit Plane
 
@@ -260,113 +260,15 @@ class ReinforcementConcreteSectionBase:
 
             self.strain_plane.theta += theta_me - self.force_i.theta_M
 
-    def set_limit_plane_by_eccentricity(self, ee, theta_me, spp_inf=0.0, spp_sup=1.0, iteration=0, max_iterations=100):
-        """
-            Configura un plano límite para la sección en donde la resultante de las fuerzas internas tenga una
-            excentricidad igual a la indicada y el vector de momentos forme un ángulo con el eje "z" igual al indicado.
-
-            Es decir, determina el plano que define el punto donde se intersectan la recta de ee = M / N con la curva
-            del diagrama de interacción para una flexión oblicua determinada por theta_me.
-
-            La parametrización de los distintos planos límites que van desde spp=0 para la sección sometida a tracción
-            pura, hasta spp=1 para la sección sometida a compresión pura, determina una excentricidad de las fuerzas
-            internas que varía en función de dicho parámetro. Siendo:
-
-            ee(spp=0) = 0           (Para el caso de tracción pura)
-
-            ee(spp<spp_lim) > 0     (Tramo continuo de la función)
-
-            lim ee(spp) = +∞        (Para el caso de flexión pura desde la tracción)
-              spp->-spp_lim
-
-                ------ Discontinuidad de la función en spp_lim cuando N=0 ----------
-
-            lim ee(spp) = -∞        (Para el caso de flexión pura desde la compresión)
-              spp->+spp_lim
-
-            ee(spp>spp_lim) < 0     (Tramo continuo de la función)
-
-            ee(spp=1) = 0           (Para el caso de compresiónn pura)
-
-            El cálculo del plano se realiza mediante el método de la bisección, utilizando como extremos iniciales los
-            planos de compresión y tracción pura.
-
-        @param ee: Excentricidad de las fuerzas externas ee = M / N. Adoptándose M siempre positiva, el signo de la
-                    excentricidad será positivo con una fuerza de tracción y negativo con una fuerza de compresión.
-        @param theta_me: Ángulo que forma el vector de momentos exteriores con el eje "z" positivo. [rad]
-        @param spp_inf: El parámetro que define el plano de deformación inferior. Un número real entre 0 y 1.
-        @param spp_sup: El parámetro que define el plano de deformación superior. Un número real entre ssp_inf y 1.
-        @param iteration: El número iteración actual
-        @param max_iterations: El número máximo de iteraciones permitidas
-        """
-
-        # Si no se especifica una excentricidad (ee=0) se genera una ambigüedad al no saber si se trata de tracción pura
-        # o compresión pura.
-        if ee == 0:
-            raise ValueError("Se debe especificar una excentricidad distinta de cero.")
-
-        # Se genera un punto intermedio entre los planos de deformación parametrizados para aplicar el método
-        # iterativo por bisección.
-        spp_mid = (spp_inf + spp_sup) / 2.0
-
-        # Se obtienen las deformaciones específicas en función de la parametrización.
-        strain_concrete, strain_steel = self._get_limits_strain(spp_mid)
-
-        logger.debug("%d (%f): [%f ; %f]", iteration, spp_mid, strain_concrete, strain_steel)
-
-        # Se aplica el plano por deformaciones y se obtiene la excentricidad de las fuerzas internas.
-        self.set_limit_plane_by_strains(strain_concrete, strain_steel, theta_me)
-
-        # Si la excentricidad es infinita estamos en un caso de flexión pura
-        ei = self.force_i.e
-        if ee == np.inf or ee == -np.inf:
-            threshold = min(self.get_Pnt(), -self.get_Pnc()) * 0.01
-            condition = np.isclose(float(self.force_i.N), 0.0, atol=threshold)
-        else:
-            condition = np.isclose(ee, ei, rtol=0.01)
-
-        # Si coinciden las excentricidades se termina la iteración
-        if condition:
-            return
-
-        iteration += 1
-
-        # Si se alcanzó el límite de iteraciones se cancela el proceso
-        if iteration > max_iterations:
-            logger.warning(
-                "Se alcanzó el número de iteraciones máximas con el plano %f ; %f",
-                strain_concrete, strain_steel
-            )
-            raise StopIteration
-
-        # Si no se encontró el equilibrio al acercarse los límites superior e inferior se aumenta la resolución
-        if np.isclose(spp_inf, spp_sup):
-            spp_inf = spp_inf * 0.2
-            spp_sup = 0.8 * spp_sup + 0.2
-            self.increase_resolution(2)
-            logger.debug("Duplicación de la resolución")
-
-        # Se realiza una comparación doble debido a la discontinuidad de la función para determinar si el parámetro
-        # medio se utilizará como límite superior o inferior en la siguiente iteración
-        elif ee < 0 and (ei < ee or ei > 0) or ee > 0 and (ee >= ei >= 0):
-            spp_inf = spp_mid
-
-        else:
-            spp_sup = spp_mid
-
-        self.set_limit_plane_by_eccentricity(
-            ee, theta_me, spp_inf=spp_inf, spp_sup=spp_sup, iteration=iteration, max_iterations=max_iterations
-        )
-
     def set_limit_plane_by_force(self, fu: Force, max_iterations=None):
         """
-        Determina el plano límite que equilibra la dirección y excentricidad de la fuerza target.
+        Determina el plano límite que equilibra la dirección y excentricidad de la fuerza requerida fu.
         Utiliza productos cruz para minimizar el error angular y bisección para la excentricidad.
         """
         max_iter = max_iterations or self.max_iterations
 
-        theta_digits = 8
-        alpha_digits = 8
+        theta_digits = 5
+        alpha_digits = 5
 
         # 1. Parámetros iniciales de búsqueda
         spp_inf, spp_sup = 0.0, 1.0
@@ -375,25 +277,25 @@ class ReinforcementConcreteSectionBase:
         theta_n = theta_u
         alpha_u = round(fu.alpha, alpha_digits)
 
-        theta_tol_rad = 1e-2 * np.pi / 180 # Aprox 1 grados
-        alpha_tol_rad = 1e-2 * np.pi / 180
+        theta_tol_rad = 1 * np.pi / 180 # Aprox 1 grados
+        alpha_tol_rad = 1 * np.pi / 180
 
-        history = deque(maxlen=4)
+        force_history = deque(maxlen=4)
 
         for i in range(max_iter):
 
-            self.build(force=True)
+            self._clean()
 
             # Determinación del parámetro spp de cálculo y las deformaciones límites
             spp_mid = (spp_inf + spp_sup) / 2.0
-            strain_c, strain_s = self._get_limits_strain(spp_mid)
+            strain_c, strain_s = self.get_limits_strain(spp_mid)
 
             # Determinación del plano límite y la fuerza interna
-            self.strain_plane.theta_n = theta_n
-            self.strain_plane.kappa, self.strain_plane.xo = self._get_params(strain_c, strain_s)
+            kappa, xo = self._get_params(strain_c, strain_s)
+            self.strain_plane = StrainPlane(theta=theta_n, kappa=kappa, xo=xo)
             fn = self._calc_force_i()
 
-            state = (int(fn.N * 100), int(fn.My * 100), int(fn.Mz * 100))
+            state = (int(fn.N), int(fn.My), int(fn.Mz))
 
             theta = round(fn.theta_M or 0.0, theta_digits)
             # Diferencia mínima con signo en el rango (-pi, pi]
@@ -404,17 +306,17 @@ class ReinforcementConcreteSectionBase:
             delta_alpha = alpha - alpha_u  # [-pi, pi]
 
             print(f"spp_mid={spp_mid:.7f} [{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - state={state}")
-            print(self._max_strain_steel)
             # Condiciones de parada por precisión: Si ambos ángulo difieren en menos de la tolerancia especificada
             if abs(delta_theta) < theta_tol_rad and abs(delta_alpha) < alpha_tol_rad:
                 return self.force_i
 
             # Condición de parada por estancamiento
-            if state in history:
+            if state in force_history:
                 if abs(delta_theta) < theta_tol_rad * 10 and abs(delta_alpha) < alpha_tol_rad * 10:
                     return self.force_i
-                raise StopIteration(f"Estancamiento crítico: delta_alpha={delta_alpha:.2e}")
-            history.append(state)
+                return self.force_i
+                # raise StopIteration(f"Estancamiento crítico: delta_alpha={delta_alpha:.2e}")
+            force_history.append(state)
 
             if abs(delta_theta) >= theta_tol_rad:
                 theta_n = (theta_n - delta_theta) % (2 * np.pi)
@@ -438,7 +340,7 @@ class ReinforcementConcreteSectionBase:
 
         coef = 0.85 if self.stirrups and self.stirrups.stirrup_type == 2 else 0.80
 
-        return -coef * self.phi() * (0.85 * self.concrete.fpc * (self.Ag - self.As) + self.steel.fy * self.As)
+        return -coef * 0.65 * (0.85 * self.concrete.fpc * (self.Ag - self.As) + self.steel.fy * self.As)
 
     def get_Pnc(self):
         """
@@ -454,52 +356,31 @@ class ReinforcementConcreteSectionBase:
         """
         return self.steel.fy * self.As
 
-    def get_nominal_force(self, force: Force):
-
-        ee = force.e
-        theta = force.theta_M or 0.0
-
-        if ee != 0:
-            self.set_limit_plane_by_force(force)
-        elif force.N > 0:
-            self.set_limit_plane_by_strains(self.steel.limit_strain, self.steel.limit_strain, 0.0)
-        else:
-            self.set_limit_plane_by_strains(self.concrete.limit_strain, self.concrete.limit_strain, 0.0)
-
+    def get_nominal_force(self, force: Force) -> Force:
+        """
+            Calcula la fuerza nominal de la sección para las solicitaciones especificadas.
+        :param force: Una fuerza requerida
+        :return: La fuerza resistente nominal de la sección
+        """
+        self.set_limit_plane_by_force(force)
         return self.force_i
 
-    def get_design_force(self, force: Force):
+    def get_design_force(self, force: Force) -> Force:
 
-        # Aquí el orden de los factores sí importa: es necesario calcular la fuerza nominal primero para poder hacer
-        # uso de la función phi
-        nominal = self.get_nominal_force(force)
-        phi = self.phi()
-        design = nominal * phi
+        limit_factor = 1
 
-        # Se limita la resistencia a compresión del hormigón
-        limit_factor = min(1, self.get_Pd_max() / design.N) if design.N < 0 else 1
+        if force.mod_M != 0:
+            nominal = self.get_nominal_force(force)
+            phi = self.phi()
+        elif force.N > 0:
+            nominal = Force(N=self.get_Pnt())
+            phi = 0.9
+        else:
+            nominal = Force(N=self.get_Pnc())
+            phi = 0.65
+            limit_factor = min(1, self.get_Pd_max() / (phi * nominal.N))
 
-        return limit_factor * design
-
-    def get_forces(self, theta_me=0, number=32) -> List[Force]:
-        """
-            Obtiene una lista de fuerzas sobre las curvas de interacción que representan la resistencia
-            nominal para distintas excentricidades. Se debe especificar explícitamente el
-            ángulo que determina el meridiano sobre el que se construirá el diagrama.
-
-        @param theta_me: Un ángulo positivo medido en sentido antihorario desde el eje positivo Mz que representa la
-        inclinación del momento resultante [radianes]
-        @param number: Cantidad de puntos a representar
-        @return: Una lista con las fuerzas nominales.
-        """
-        forces = []
-        self.build()
-        for value in range(number+1):
-            spp = value / number
-            self.set_limit_plane_by_strains(*self._get_limits_strain(spp), theta_me)
-            forces.append(self.force_i)
-
-        return forces
+        return limit_factor * phi * nominal
 
     def get_rel(self, force):
         return force.mod / self.get_design_force(force).mod

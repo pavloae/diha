@@ -1,6 +1,7 @@
 {
   "concrete": {
-    "fpc": 20
+    "fpc": 20,
+    "fpc1": 30
   },
   "steel": {
     "fy": 420,

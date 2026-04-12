@@ -7,8 +7,8 @@ from diha.sections import RectangularRCSectionBase
 
 
 def get_section_1():
-    concrete = ConcreteMaterial()
-    steel = SteelMaterial()
+    concrete = ConcreteMaterial(20, 30)
+    steel = SteelMaterial(420, 200000)
 
     b = 500
     h = 750
@@ -33,8 +33,8 @@ def get_section_1():
 
 
 def get_section_2():
-    concrete = ConcreteMaterial()
-    steel = SteelMaterial()
+    concrete = ConcreteMaterial(20, 30)
+    steel = SteelMaterial(420, 200000)
 
     b = 200
     h = 600
@@ -56,8 +56,8 @@ def get_section_2():
 
 
 def get_section_3():
-    concrete = ConcreteMaterial(fpc=25)
-    steel = SteelMaterial(fy=420)
+    concrete = ConcreteMaterial(25, 30)
+    steel = SteelMaterial(420, 200000)
     b, h = 120, 400
     As = 443
 
@@ -79,8 +79,8 @@ def get_section_3():
 
 
 def get_section_4():
-    concrete = ConcreteMaterial()
-    steel = SteelMaterial()
+    concrete = ConcreteMaterial(20, 30)
+    steel = SteelMaterial(420, 200000)
 
     b = 200
     h = 200

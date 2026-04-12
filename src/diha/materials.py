@@ -15,7 +15,7 @@ class Material:
 
 class SteelMaterial(Material):
 
-    def __init__(self, fy=420, E=200000):
+    def __init__(self, fy, E):
         """
             Clase para definir la relación constitutiva tensión-deformación en el acero.
 
@@ -24,7 +24,7 @@ class SteelMaterial(Material):
         """
         super().__init__()
         self.fy = fy
-        self.E = 200000 if E is None else E
+        self.E = E
         self.limit_strain = 0.005
 
     def get_stress(self, strain):
@@ -41,7 +41,7 @@ class SteelMaterial(Material):
 
 class ConcreteMaterial(Material):
 
-    def __init__(self, fpc=20):
+    def __init__(self, fpc, fpc1):
         """
             Clase para definir la relación constitutiva tensión-deformación en el hormigón.
 
@@ -49,6 +49,7 @@ class ConcreteMaterial(Material):
         """
         super().__init__()
         self.fpc = fpc
+        self._fpc1 = fpc1
 
         self.epsilon_lim = -0.003
         self._beta1 = None
@@ -66,17 +67,17 @@ class ConcreteMaterial(Material):
         :return: Un escalar adimensional
         """
         if not self._beta1:
-            if self.fpc <= 30:
+            if self.fpc <= self._fpc1:
                 self._beta1 = 0.85
             else:
-                self._beta1 = max(0.65, 0.85 - 0.05 * (self.fpc - 30) / 7)
+                self._beta1 = max(0.65, 0.85 - 0.05 * (self.fpc - self._fpc1) / 7)
         return self._beta1
 
     @property
     def epsilon_t(self):
         """
             Deformación del hormigón a partir de la cual se consideran que colabora a compresión.
-        @return: El valor de la deformación especifica.
+        @return: El valor de la deformación específica.
         """
         if not self._epsilon_t:
             self._epsilon_t = (1 - self.beta1) * self.epsilon_lim
