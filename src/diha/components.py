@@ -99,11 +99,11 @@ class Force:
         if not isinstance(other, Force):
             return NotImplemented
 
-        return (
-                math.isclose(self.N, other.N, abs_tol=self.atol, rel_tol=self.rtol) and
-                math.isclose(self.My, other.My, abs_tol=self.atol, rel_tol=self.rtol) and
-                math.isclose(self.Mz, other.Mz, abs_tol=self.atol, rel_tol=self.rtol)
-        )
+        a = np.array([self.N, self.My, self.Mz])
+        b = np.array([other.N, other.My, other.Mz])
+
+        # Usamos rtol para la parte proporcional y atol para valores cercanos a cero
+        return np.allclose(a, b, rtol=1e-4, atol=1e-9)
 
     def __mul__(self, factor):
         if isinstance(factor, (int, float)):
