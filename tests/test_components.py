@@ -51,11 +51,11 @@ class TestForce(TestCase):
 
     def test_eq(self):
         self.assertTrue(Force() == Force())
-        self.assertTrue(Force(N=0.0011) == Force(N=0.0009))
+        self.assertFalse(Force(N=0.0011) == Force(N=0.0009))
         self.assertTrue(Force(N=100.0011) == Force(N=100.0009))
         self.assertTrue(Force(N=100.0015) == Force(N=100.0005))
 
-        self.assertTrue(Force(N=0.0015) == Force(N=0.0025))
+        self.assertFalse(Force(N=0.0015) == Force(N=0.0025))
         self.assertTrue(Force(N=0.0015) != Force(N=0.0026))
 
         self.assertTrue(Force(N=10.0015) == Force(N=10.0025))
