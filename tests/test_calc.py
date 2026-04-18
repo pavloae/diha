@@ -7,8 +7,9 @@ from matplotlib import pyplot as plt
 from diha.components import Force, StrainPlane
 from diha.fibers import RoundFiber
 from diha.materials import ConcreteMaterial, SteelMaterial
+from diha.plotter import plot_section
 from diha.sections import RectangularRCSectionBase
-from section_factory import get_section_1, get_section_2, get_section_3
+from section_factory import get_section_1, get_section_2, get_section_3, get_section_5
 
 
 class TestReinforcementConcreteSection(TestCase):
@@ -230,17 +231,17 @@ class TestReinforcementConcreteSection(TestCase):
         self.assertAlmostEqual(section.get_design_force(force).N, Pd)
 
     def test_design_force_P_M(self):
-        section = get_section_1()
-
-        self.assertAlmostEqual(section.An, section.Ag - section.As)
+        section = get_section_5()
+        plot_section(section)
 
         # Flexo-compresión
 
-        force = Force(N=-2000e3, Mz=200e6)
-        Nd = -3937e3
-        Md = 394e6
-        self.assertAlmostEqual(Nd, section.get_design_force(force).N, delta=abs(Nd) * 1e-2)
-        # self.assertAlmostEqual(Md, section.get_design_force(force).Mz, delta=abs(Md) * 2e-2)
+        force = Force(N=-500e3, Mz=50e6, My=0.1e6)
+        Nd = -843.16e3
+        Md = 84.32e6
+        fd = section.get_design_force(force)
+        self.assertAlmostEqual(Nd, fd.N, delta=abs(Nd) * 1e-2)
+        self.assertAlmostEqual(Md, section.get_design_force(force).Mz, delta=abs(Md) * 1e-2)
 
     def test_get_rel(self):
         section = get_section_1()

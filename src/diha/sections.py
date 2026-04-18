@@ -10,6 +10,12 @@ from .fibers import RectFiber, RoundFiber, Fiber
 from .materials import ConcreteMaterial, SteelMaterial
 
 
+class ConvergenceError(Exception):
+    def __init__(self, message, best_force=None):
+        super().__init__(message)
+        self.best_force = best_force
+
+
 class ReinforcementConcreteSectionBase:
 
     def __init__(self, concrete, steel, bars, stirrups=None, iterations=50):
@@ -260,7 +266,7 @@ class ReinforcementConcreteSectionBase:
 
             self.strain_plane.theta += theta_me - self.force_i.theta_M
 
-    def set_limit_plane_by_force(self, fu: Force, max_iterations=None):
+    def set_limit_plane_by_force(self, fu: Force, max_iterations=40):
         """
         Determina el plano límite que equilibra la dirección y excentricidad de la fuerza requerida fu.
         Utiliza productos cruz para minimizar el error angular y bisección para la excentricidad.
@@ -273,14 +279,15 @@ class ReinforcementConcreteSectionBase:
         # 1. Parámetros iniciales de búsqueda
         spp_inf, spp_sup = 0.0, 1.0
         # Semilla inicial para el ángulo del eje neutro: la dirección del momento target
-        theta_u = round(fu.theta_M or 0.0, theta_digits)
+        theta_u = fu.theta_M or 0.0
         theta_n = theta_u
-        alpha_u = round(fu.alpha, alpha_digits)
+        alpha_u = fu.alpha
 
-        theta_tol_rad = 1 * np.pi / 180 # Aprox 1 grados
-        alpha_tol_rad = 1 * np.pi / 180
+        theta_tol_rad = 1e-4 * np.pi / 180 # Aprox 1 grados
+        alpha_tol_rad = 1e-4 * np.pi / 180
 
-        force_history = deque(maxlen=4)
+        force_history = deque(maxlen=2)
+        patient = 5
 
         for i in range(max_iter):
 
@@ -295,31 +302,41 @@ class ReinforcementConcreteSectionBase:
             self.strain_plane = StrainPlane(theta=theta_n, kappa=kappa, xo=xo)
             fn = self._calc_force_i()
 
-            state = (int(fn.N), int(fn.My), int(fn.Mz))
-
-            theta = round(fn.theta_M or 0.0, theta_digits)
+            theta = fn.theta_M or 0.0
             # Diferencia mínima con signo en el rango (-pi, pi]
             delta_theta = (theta - theta_u + np.pi) % (2 * np.pi) - np.pi
 
-            alpha = round(fn.alpha, alpha_digits)
+            alpha = fn.alpha
             # Error de excentricidad (Alpha) - Plano N-M_mod
             delta_alpha = alpha - alpha_u  # [-pi, pi]
 
-            print(f"spp_mid={spp_mid:.7f} [{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - state={state}")
+            print(f"[{i}/{max_iter}] : spp={spp_mid:.7f} eps=[{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - fn={fn}")
+
             # Condiciones de parada por precisión: Si ambos ángulo difieren en menos de la tolerancia especificada
             if abs(delta_theta) < theta_tol_rad and abs(delta_alpha) < alpha_tol_rad:
-                return self.force_i
+                return fn
 
             # Condición de parada por estancamiento
-            if state in force_history:
-                if abs(delta_theta) < theta_tol_rad * 10 and abs(delta_alpha) < alpha_tol_rad * 10:
-                    return self.force_i
-                return self.force_i
-                # raise StopIteration(f"Estancamiento crítico: delta_alpha={delta_alpha:.2e}")
-            force_history.append(state)
+            if force_history and fn == force_history[0] and fn != force_history[-1]:
+                avg_force = .5 * (force_history[0] + force_history[-1])
+                raise ConvergenceError("Oscilación detectada", best_force=avg_force)
+
+            if force_history and fn == force_history[-1]:
+                patient -= 1
+                if patient <= 0:
+                    raise ConvergenceError("Estancamiento detectado", best_force=fn)
+            else:
+                patient = 5
+
+            force_history.append(fn)
+
 
             if abs(delta_theta) >= theta_tol_rad:
                 theta_n = (theta_n - delta_theta) % (2 * np.pi)
+                if (spp_sup - spp_inf) < 0.1:
+                    spp_inf = .8 * spp_inf
+                    spp_sup = .8 * spp_sup + 0.2
+                continue
 
             # Bisección del umbral de spp en función del alpha obtenido
             if alpha < alpha_u:
@@ -327,7 +344,7 @@ class ReinforcementConcreteSectionBase:
             else:
                 spp_sup = spp_mid  # Reducimos spp para ir hacia tracción
 
-        raise StopIteration("Se alcanzó el máximo de iteraciones")
+        raise ConvergenceError("Máximo de iteraciones alcanzado", best_force=self.force_i)
 
     # Forces
 
@@ -362,7 +379,18 @@ class ReinforcementConcreteSectionBase:
         :param force: Una fuerza requerida
         :return: La fuerza resistente nominal de la sección
         """
-        self.set_limit_plane_by_force(force)
+        try:
+            self.set_limit_plane_by_force(force)
+        except ConvergenceError as e:
+            # Si no converge, aumentamos resolución y reintentamos
+            logger.warning(f"Estancamiento detectado. Densificando malla a factor 2...")
+            self.increase_resolution(2)
+            try:
+                self.set_limit_plane_by_force(force)
+            except ConvergenceError as e_final:
+                # Si vuelve a fallar, devolvemos lo mejor que tengamos
+                logger.error("No se logró convergencia tras densificar. Devolviendo mejor aproximación.")
+                return e_final.best_force
         return self.force_i
 
     def get_design_force(self, force: Force) -> Force:
@@ -380,6 +408,7 @@ class ReinforcementConcreteSectionBase:
             phi = 0.65
             limit_factor = min(1, self.get_Pd_max() / (phi * nominal.N))
 
+        print(f"limit_factor: {limit_factor} - phi: {phi}")
         return limit_factor * phi * nominal
 
     def get_rel(self, force):
@@ -421,8 +450,8 @@ class RectangularRCSectionBase(ReinforcementConcreteSectionBase):
         self._concrete_fibers_extremes = []
 
     def increase_resolution(self, factor):
-        self.div_y = self.div_y * factor
-        self.div_z = self.div_z * factor
+        self.div_y = int(self.div_y * factor) & -2
+        self.div_z = int(self.div_z * factor) & -2
         self.build(force=True)
 
     def _build_concrete_fibers(self):
