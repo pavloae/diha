@@ -41,57 +41,45 @@ class SteelMaterial(Material):
 
 class ConcreteMaterial(Material):
 
-    def __init__(self, fpc, fpc1):
+    def __init__(self, fpc, E):
         """
             Clase para definir la relación constitutiva tensión-deformación en el hormigón.
 
         :param fpc: Resistencia característica a compresión del hormigón, en MPa
         """
         super().__init__()
-        self.fpc = fpc
+        self._fpc = fpc
+        self._E = E
+        self.max_concrete_compressive_strain = None
+        self.negative = False
+
+    def get_stress(self, strain):
+        return strain * self._E
+
+
+class WhitneyConcrete(ConcreteMaterial):
+
+    def __init__(self, fpc, fpc1, E):
+        """
+            Clase para definir la relación constitutiva tensión-deformación en el hormigón.
+
+        :param fpc: Resistencia característica a compresión del hormigón, en MPa
+        """
+        super().__init__(fpc, E)
+        self._fpc = fpc
         self._fpc1 = fpc1
 
-        self.epsilon_lim = -0.003
-        self._beta1 = None
-        self._min_stress = None
-        self._epsilon_t = None
-
-        self.limit_strain = -0.003
+        self._limit_compressive_strain = -0.003
+        self._beta1 = 0.85 if self._fpc <= self._fpc1 else max(0.65, 0.85 - 0.05 * (self._fpc - self._fpc1) / 7)
+        self._whitney_stress = -.85 * self._fpc
 
     @property
-    def beta1(self):
-        """
-            Calcula el factor que relaciona la altura del bloque de tensiones de compresión rectangular
-            equivalente con la profundidad del eje neutro. Ver el artículo 10.2.7.3
-
-        :return: Un escalar adimensional
-        """
-        if not self._beta1:
-            if self.fpc <= self._fpc1:
-                self._beta1 = 0.85
-            else:
-                self._beta1 = max(0.65, 0.85 - 0.05 * (self.fpc - self._fpc1) / 7)
-        return self._beta1
-
-    @property
-    def epsilon_t(self):
+    def strain_start_whitney_block(self):
         """
             Deformación del hormigón a partir de la cual se consideran que colabora a compresión.
         @return: El valor de la deformación específica.
         """
-        if not self._epsilon_t:
-            self._epsilon_t = (1 - self.beta1) * self.epsilon_lim
-        return self._epsilon_t
-
-    @property
-    def min_stress(self):
-        """
-            Tensión máxima de compresión (negativa) que se considera para el bloque de tensiones del hormigón.
-        @return: El valor de la tensión de compresión, en MPa.
-        """
-        if not self._min_stress:
-            self._min_stress = -.85 * self.fpc
-        return self._min_stress
+        return min(0, self._beta1 * self.max_concrete_compressive_strain)
 
     def get_stress(self, strain):
         """
@@ -104,7 +92,7 @@ class ConcreteMaterial(Material):
         :return: Tensión de la fibra de hormigón, en MPa.
         """
 
-        if self.epsilon_lim <= strain <= self.epsilon_t:
-            return self.min_stress
+        if self._limit_compressive_strain <= strain <= self.strain_start_whitney_block:
+            return self._whitney_stress
 
         return 0

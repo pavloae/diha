@@ -102,7 +102,7 @@ def get_section_5():
     steel = SteelMaterial(420, 200000)
 
     b = 200
-    h = 500
+    h = 400
     rec = 50
 
     diam = 16
@@ -121,13 +121,33 @@ def get_section_6():
     steel = SteelMaterial(420, 200000)
 
     b = 200
+    h = 400
+    rec = 50
+
+    diam = 16
+
+    bars = [
+        RoundFiber(steel, (h / 2 - rec, b / 2 - rec), diam), RoundFiber(steel, (h / 2 - rec, -b / 2 + rec), diam),
+        RoundFiber(steel, (-h / 2 + rec, b / 2 - rec), diam), RoundFiber(steel, (-h / 2 + rec, -b / 2 + rec), diam),
+    ]
+
+    section = RectangularRCSectionBase(concrete, steel, stirrups=Stirrups(), b=b, h=h, bars=bars)
+
+    return section
+
+
+def get_section_7():
+    concrete = ConcreteMaterial(20, 30)
+    steel = SteelMaterial(420, 200000)
+
+    b = 200
     h = 500
     rec = 50
 
     diam = 16
 
     bars = [
-        
+
         RoundFiber(steel, (-h / 2 + rec, b / 2 - rec), diam), RoundFiber(steel, (-h / 2 + rec, -b / 2 + rec), diam),
     ]
 

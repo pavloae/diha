@@ -98,9 +98,9 @@ def plot_diagram_2d(section: ReinforcementConcreteSectionBase, theta, points=32,
     design = []
 
     for val in range(points + 1):
-        section.set_limit_plane_by_strains(*section.get_limits_strain(val / points), theta)
+        section.apply_limit_plane(*section.get_limits_strain(val / points), theta)
 
-        M, N = np.linalg.norm(section.force_i.M) * 1e-6, section.force_i.N * 1e-3
+        M, N = np.linalg.norm(section.internal_force.M) * 1e-6, section.internal_force.N * 1e-3
 
         nominal.append([M, N])
 

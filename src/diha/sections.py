@@ -1,14 +1,14 @@
 import logging
-import math
 from collections import deque
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 
-from .components import StrainPlane, Force
-from .fibers import RectFiber, RoundFiber, Fiber
+from .components import Force, StrainPlane
+from .fibers import RectFiber, RoundFiber
 from .materials import ConcreteMaterial, SteelMaterial
 
+logger = logging.getLogger(__name__)
 
 class ConvergenceError(Exception):
     def __init__(self, message, best_force=None):
@@ -22,88 +22,85 @@ class ReinforcementConcreteSectionBase:
 
         super().__init__()
 
-        self.concrete: ConcreteMaterial = concrete
-        self.steel: SteelMaterial = steel
-        self.steel_fibers: List[RoundFiber] = bars
-        self.stirrups = stirrups
         self.max_iterations = iterations
 
+        # Materiales
+        self.concrete: ConcreteMaterial = concrete
+        self.steel: SteelMaterial = steel
+
+        # Elementos constitutivos de la sección
+        self._steel_fibers: List[RoundFiber] = bars
+        self._max_steel_tensile_strain = None
+
         self._concrete_fibers: List[RectFiber] = []
+        self._max_concrete_compressive_strain = None
+        self._c = None
 
         # Parámetros independientes de las fuerzas, los planos de deformaciones y la resolución del mallado
         self._Ag = None
         self._As = None
 
+        # Componentes
+        self.stirrups = stirrups
         self._strain_plane = StrainPlane()
-        self._max_strain_steel = None
-        self.force_i: Optional[Force] = None
+
+        self._internal_force: Optional[Force] = None
+        self._force_tensile_steel: Optional[Force] = None
+        self._force_compressive_steel: Optional[Force] = None
+        self._force_compressive_concrete: Optional[Force] = None
 
         self._built = False
+
+    @property
+    def internal_force(self):
+        return self._internal_force
 
     def _build_concrete_fibers(self):
         raise NotImplementedError
 
     def _clean(self):
         self.strain_plane = StrainPlane()
-        self._max_strain_steel = None
-        self.force_i = None
+        self._max_steel_tensile_strain = None
+        self._internal_force = None
 
-    def _get_farthest_fiber_concrete_dist_to_nn_cg(self) -> Fiber:
-        """
-            Obtiene la distancia al eje neutro baricéntrico de la fibra más comprimida o menos traccionada del hormigón.
+    def build(self):
+        self._clean()
+        self._build_concrete_fibers()
 
-        @return: La distancia.
-        """
-        max_dist = 0
+    def _calc_internal_force(self):
 
-        for fiber in self.get_concrete_fibers_extremes():
+        self._internal_force = Force()
+        self._force_tensile_steel = Force()
+        self._force_compressive_steel = Force()
+        self._force_compressive_concrete = Force()
 
-            dist = self.strain_plane.get_dist_nn_cg(fiber.center)
-
-            if dist > max_dist:
-                max_dist = dist
-
-        return max_dist
-
-    def _get_farthest_fiber_steel_dist_to_nn_cg(self) -> Fiber:
-        """
-            Obtiene la distancia al eje neutro baricéntrico de la fibra más traccionada o menos comprimida del acero.
-
-        @return: La distancia.
-        """
-        max_dist = 0
-
-        for fiber in self.steel_fibers:
-
-            dist = self.strain_plane.get_dist_nn_cg(fiber.center)
-
-            if dist < max_dist:
-                max_dist = dist
-
-        return max_dist
-
-    def build(self, force=False):
-        if not self._built or force:
-            self._clean()
-            self._build_concrete_fibers()
-            self._built = True
-        return self
-
-    def _calc_force_i(self):
-
-        self.force_i = Force()
-
-        for fiber in self.steel_fibers:
-            fiber.strain = self.strain_plane.get_strain(fiber.center)
-            self.force_i += fiber.force
-            if self._max_strain_steel is None or fiber.strain > self._max_strain_steel:
-                self._max_strain_steel = fiber.strain
-
+        # Cálculo de las fuerzas debidas al bloque de compresión del hormigón
         for fiber in self.concrete_fibers:
-            fiber.strain = self.strain_plane.get_strain(fiber.center)
-            self.force_i += fiber.force
+            fiber.strain = self.strain_plane.get_x(fiber.center.y, fiber.center.z)
+            self._force_compressive_concrete += fiber.force
 
-        return self.force_i
+        self._max_steel_tensile_strain = None
+        self._max_concrete_compressive_strain = None
+
+        # Cálculo de las fuerzas debidas a la armadura de acero
+        for fiber in self.steel_fibers:
+            fiber.strain = self.strain_plane.get_x(fiber.center.y, fiber.center.z)
+            self._internal_force += fiber.force
+
+            # Guardámos la deformación máxima de tracción encontrada
+            if self._max_steel_tensile_strain is None or fiber.strain > self._max_steel_tensile_strain:
+                self._max_steel_tensile_strain = fiber.strain
+
+            # Si la armadura está traccionada sumamos su fuerza al grupo
+            if fiber.strain > 0:
+                self._force_tensile_steel += fiber.force
+
+            elif fiber.strain:
+                self._force_compressive_steel += fiber.force
+
+        self.force_i = self._force_compressive_steel + self._force_compressive_concrete + self._force_tensile_steel
+
+        return self.internal_force
 
     def get_limits_strain(self, spp):
         """
@@ -116,32 +113,13 @@ class ReinforcementConcreteSectionBase:
         if spp > 1.0 or spp < 0.0:
             raise ValueError("spp debe estar entre 0 y 1")
 
-        domain = 2 * (self.steel.limit_strain - self.concrete.limit_strain)
+        domain = 2 * (self.steel.limit_strain - self.concrete.limit_compressive_strain)
         slope = -domain
 
-        strain_concrete = slope * spp + self.steel.limit_strain if spp < .5 else self.concrete.limit_strain
-        strain_steel = self.steel.limit_strain if spp < .5 else slope * spp + self.concrete.limit_strain + domain
+        strain_concrete = slope * spp + self.steel.limit_strain if spp < .5 else self.concrete.limit_compressive_strain
+        strain_steel = self.steel.limit_strain if spp < .5 else slope * spp + self.concrete.limit_compressive_strain + domain
 
         return float(strain_concrete), float(strain_steel)
-
-    def _get_params(self, strain_concrete, strain_steel):
-        """
-            Obtiene los parámetros de curvatura y desplazamiento necesarios a aplicar al plano actual para alcanzar los
-            límites de deformación especificados.
-
-        @param strain_concrete: Límite de deformación especificada para la fibra de hormigón más comprimida.
-        @param strain_steel: Límite de deformación específica para la fibra de acero menos comprimida o más comprimida.
-        @return: Una tupla con los valores de curvatura y deformación sobre el eje "X" en el baricentro de la sección.
-        """
-        dist_c_to_nn_cg = self._get_farthest_fiber_concrete_dist_to_nn_cg()  # Fibra más alejada de hormigón
-        dist_s_to_nn_cg = self._get_farthest_fiber_steel_dist_to_nn_cg()  # Fibra más alejada de acero
-        distance = dist_c_to_nn_cg - dist_s_to_nn_cg
-
-        curvature_required = (strain_steel - strain_concrete) / distance
-
-        strain_cg_required = curvature_required * dist_c_to_nn_cg + strain_concrete
-
-        return curvature_required, strain_cg_required
 
     def increase_resolution(self, factor):
         raise NotImplementedError
@@ -152,9 +130,7 @@ class ReinforcementConcreteSectionBase:
 
     @strain_plane.setter
     def strain_plane(self, val: StrainPlane):
-        self._strain_plane.theta = val.theta
-        self._strain_plane.kappa = val.kappa
-        self._strain_plane.xo = val.xo
+        self._strain_plane = val
 
     @property
     def concrete_fibers(self):
@@ -162,14 +138,27 @@ class ReinforcementConcreteSectionBase:
             self.build()
         return self._concrete_fibers
 
-    def get_concrete_fibers_extremes(self):
+    @property
+    def steel_fibers(self):
+        if not self._concrete_fibers:
+            self.build()
+        return self._steel_fibers
+
+    def _get_extreme_points(self) -> List[Tuple[float, float]]:
         """
-            Propiedad para ser sobreescrita por las clases especializadas para devolver solo las fibras de hormigón que
-            son candidatas a ser las más comprimidas y evitar así un análisis de todas las fibras.
-        Returns: List[Fiber]
+            Propiedad para ser sobreescrita por las clases especializadas para devolver solo los puntos de las fibras
+            de hormigón que son candidatas a ser las más comprimidas y evitar así un análisis de todas las fibras.
+
+        Returns: List[(y, z)]
 
         """
-        return self.concrete_fibers
+
+        points_set = set()
+        for fiber in self.concrete_fibers:
+            for point in fiber.get_points():
+                points_set.add((point.y, point.z))
+
+        return list(points_set)
 
     @property
     def Ag(self):
@@ -180,7 +169,7 @@ class ReinforcementConcreteSectionBase:
         if self._Ag is None:
             self._Ag = 0
             for fiber in self.concrete_fibers:
-                self._Ag += max(fiber.area, 0)  # Para no considerar las fibras con áreas negativa
+                self._Ag += fiber.area
         return self._Ag
 
     @property
@@ -210,86 +199,81 @@ class ReinforcementConcreteSectionBase:
         @return: Un escalar.
         """
 
-        if self._max_strain_steel >= 0.005:
+        if self._max_steel_tensile_strain >= 0.005:
             return 0.9
-        elif self._max_strain_steel <= 0.002:
+        elif self._max_steel_tensile_strain <= 0.002:
             return 0.65
         else:
-            return float(np.interp(self._max_strain_steel, [0.002, 0.005], [0.65, 0.90]))
+            return float(np.interp(self._max_steel_tensile_strain, [0.002, 0.005], [0.65, 0.90]))
 
     # Limit Plane
 
-    def set_limit_plane_by_strains(self, strain_concrete, strain_steel, theta_me, max_iterations=50):
+    def apply_limit_plane(self, strain_concrete, strain_steel, neutral_axis_angle):
         """
-            Configura un plano límite en la sección de forma tal que la fibra más comprimida del hormigón y la más
-            traccionada del acero coincidan con los valores especificados y el ángulo entre el vector resultante de los
-            momentos internos y el vector positivo del eje "z" coincida con el ángulo especificado o difieran en pi radianes
+            Aplica un plano límite en la sección de forma tal que la fibra más comprimida del hormigón y la más
+            traccionada del acero coincidan con los valores especificados y el ángulo entre el vector del eje neutro
+            que define la inclinación del plano de deformaciones y el eje "+z" coincida con el ángulo especificado.
 
-        @param strain_concrete: Deformación específica de la fibra de acero más traccionada o menos comprimida.
-        @param strain_steel: Deformación específica de la fibra de hormigón más comprimida o menos traccionada.
-        @param theta_me: Ángulo entre la resultante de los momentos y el eje "z" positivo. En radianes.
-        @param max_iterations: El número máximo de iteraciones a considerar (opcional)
+        @param strain_concrete: Deformación específica de la fibra de hormigón más comprimida o menos traccionada.
+        @param strain_steel: Deformación específica de la fibra de acero más traccionada o menos comprimida.
+        @param theta: Ángulo entre el vector del eje neutro y el eje "z" positivo. En radianes. Positivo para giro
+        antihorario.
         """
 
-        max_iterations = max_iterations or self.max_iterations or 200
+        self.concrete.max_concrete_compressive_strain = strain_concrete
 
-        self._clean()
+        # Obtenemos el punto de hormigón más comprimido o menos traccionado.
+        farther_point_concrete_dist = None
+        farther_point_concrete = None
+        for point in self._get_extreme_points():
+            point_dist = StrainPlane.get_dist(*point, theta=neutral_axis_angle)
+            if farther_point_concrete_dist is None or point_dist > farther_point_concrete_dist:
+                farther_point_concrete_dist = point_dist
+                farther_point_concrete = point
 
-        # Construye un plano inicial para poder determinar los primeros parámetros
-        self.strain_plane = StrainPlane(theta=theta_me)
+        # Obtenemos el punto de la barra de acero más traccionada o menos comprimida.
+        farther_point_steel_dist = None
+        farther_point_steel = None
+        for steel_fiber in self.steel_fibers:
+            point = steel_fiber.center
+            point_dist = StrainPlane.get_dist(point.y, point.z, theta=neutral_axis_angle)
+            if farther_point_steel_dist is None or point_dist < farther_point_steel_dist:
+                farther_point_steel_dist = point_dist
+                farther_point_steel = point
 
-        # Debido a que la condición de deformaciones límites será establecida para las fibras extremas solo se
-        # verifica que el eje neutro no haya rotado luego de deformar la sección: La resultante de momentos internos
-        # debe coincidir con el ángulo preestablecido.
-        def condition():
-            kappa, xo = self._get_params(strain_concrete, strain_steel)
-            self.strain_plane.kappa = kappa
-            self.strain_plane.xo = xo
-            self._calc_force_i()
+        self.strain_plane.from_points_and_theta(
+            (strain_concrete, *farther_point_concrete),
+            (strain_steel, farther_point_steel.y, farther_point_steel.z),
+            neutral_axis_angle
+        )
 
-            # Si el plano de deformación no tiene pendiente no hay ángulo para comparar y se detiene el proceso
-            if strain_steel == strain_concrete:
-                return True
+        self._calc_internal_force()
 
-            # Si la fuerza es de tracción o compresión pura y no se puede definir un ángulo se asigna el del plano de
-            # deformación
-            theta_mi = self.force_i.theta_M or self.strain_plane.theta
-
-            return math.isclose(0.0, (theta_me - theta_mi) % np.pi, abs_tol=1.e-2)
-
-        iteration = 0
-        while not condition():
-            iteration += 1
-
-            if iteration >= max_iterations:
-                raise StopIteration(iteration)
-
-            self.strain_plane.theta += theta_me - self.force_i.theta_M
-
-    def set_limit_plane_by_force(self, fu: Force, max_iterations=40):
+    def apply_force_to_limit(self, target_force: Force, max_iterations=40):
         """
-        Determina el plano límite que equilibra la dirección y excentricidad de la fuerza requerida fu.
-        Utiliza productos cruz para minimizar el error angular y bisección para la excentricidad.
-        """
-        max_iter = max_iterations or self.max_iterations
+            Aplica iterativamente distintos planos límites hasta conseguir que la fuerza interna tenga la misma
+            dirección y sentido que la fuerza requerida fu
 
-        theta_digits = 5
-        alpha_digits = 5
+        :param target_force: La fuerza requerida que servirá como referencia
+        :param max_iterations: Cantidad máxima de iteraciones a ejecutar
+        :return:
+        """
 
         # 1. Parámetros iniciales de búsqueda
         spp_inf, spp_sup = 0.0, 1.0
-        # Semilla inicial para el ángulo del eje neutro: la dirección del momento target
-        theta_u = fu.theta_M or 0.0
-        theta_n = theta_u
-        alpha_u = fu.alpha
 
-        theta_tol_rad = 1e-4 * np.pi / 180 # Aprox 1 grados
+        # Semilla inicial para el ángulo del eje neutro: la dirección del momento target
+        target_moment_angle = target_force.theta_M or 0.0
+        neutral_axis_angle = target_moment_angle
+        excentricity_angle_required = target_force.alpha
+
+        theta_tol_rad = 1e-4 * np.pi / 180
         alpha_tol_rad = 1e-4 * np.pi / 180
 
         force_history = deque(maxlen=2)
-        patient = 5
+        stagnation_counter = 5
 
-        for i in range(max_iter):
+        for i in range(max_iterations):
 
             self._clean()
 
@@ -298,19 +282,20 @@ class ReinforcementConcreteSectionBase:
             strain_c, strain_s = self.get_limits_strain(spp_mid)
 
             # Determinación del plano límite y la fuerza interna
-            kappa, xo = self._get_params(strain_c, strain_s)
-            self.strain_plane = StrainPlane(theta=theta_n, kappa=kappa, xo=xo)
-            fn = self._calc_force_i()
+            # kappa, xo = self._get_params(strain_c, strain_s)
+            # self.strain_plane = StrainPlane(theta=theta_n, kappa=kappa, xo=xo)
+            self.apply_limit_plane(strain_c, strain_s, neutral_axis_angle)
+            fn = self._calc_internal_force()
 
             theta = fn.theta_M or 0.0
             # Diferencia mínima con signo en el rango (-pi, pi]
-            delta_theta = (theta - theta_u + np.pi) % (2 * np.pi) - np.pi
+            delta_theta = (theta - target_moment_angle + np.pi) % (2 * np.pi) - np.pi
 
             alpha = fn.alpha
             # Error de excentricidad (Alpha) - Plano N-M_mod
-            delta_alpha = alpha - alpha_u  # [-pi, pi]
+            delta_alpha = alpha - excentricity_angle_required  # [-pi, pi]
 
-            print(f"[{i}/{max_iter}] : spp={spp_mid:.7f} eps=[{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - fn={fn}")
+            print(f"[{i}/{max_iterations}] : spp={spp_mid:.7f} eps=[{strain_c * 1000:.3f}%o : {strain_s * 1000:.3f}%o]- theta={theta} - alpha={alpha} - fn={fn}")
 
             # Condiciones de parada por precisión: Si ambos ángulo difieren en menos de la tolerancia especificada
             if abs(delta_theta) < theta_tol_rad and abs(delta_alpha) < alpha_tol_rad:
@@ -322,29 +307,29 @@ class ReinforcementConcreteSectionBase:
                 raise ConvergenceError("Oscilación detectada", best_force=avg_force)
 
             if force_history and fn == force_history[-1]:
-                patient -= 1
-                if patient <= 0:
+                stagnation_counter -= 1
+                if stagnation_counter <= 0:
                     raise ConvergenceError("Estancamiento detectado", best_force=fn)
             else:
-                patient = 5
+                stagnation_counter = 5
 
             force_history.append(fn)
 
 
             if abs(delta_theta) >= theta_tol_rad:
-                theta_n = (theta_n - delta_theta) % (2 * np.pi)
+                neutral_axis_angle = (neutral_axis_angle - delta_theta) % (2 * np.pi)
                 if (spp_sup - spp_inf) < 0.1:
                     spp_inf = .8 * spp_inf
                     spp_sup = .8 * spp_sup + 0.2
                 continue
 
             # Bisección del umbral de spp en función del alpha obtenido
-            if alpha < alpha_u:
+            if alpha < excentricity_angle_required:
                 spp_inf = spp_mid  # Aumentamos spp para ir hacia compresión
             else:
                 spp_sup = spp_mid  # Reducimos spp para ir hacia tracción
 
-        raise ConvergenceError("Máximo de iteraciones alcanzado", best_force=self.force_i)
+        raise ConvergenceError("Máximo de iteraciones alcanzado", best_force=self.internal_force)
 
     # Forces
 
@@ -357,14 +342,14 @@ class ReinforcementConcreteSectionBase:
 
         coef = 0.85 if self.stirrups and self.stirrups.stirrup_type == 2 else 0.80
 
-        return -coef * 0.65 * (0.85 * self.concrete.fpc * (self.Ag - self.As) + self.steel.fy * self.As)
+        return -coef * 0.65 * (0.85 * self.concrete._fpc * (self.Ag - self.As) + self.steel.fy * self.As)
 
     def get_Pnc(self):
         """
             Obtiene la resistencia nominal a compresión de la sección.
         @return: Un escalar representando la resistencia de la sección, en N.
         """
-        return -0.85 * self.concrete.fpc * (self.Ag - self.As) - self.steel.fy * self.As
+        return -0.85 * self.concrete._fpc * (self.Ag - self.As) - self.steel.fy * self.As
 
     def get_Pnt(self):
         """
@@ -380,20 +365,20 @@ class ReinforcementConcreteSectionBase:
         :return: La fuerza resistente nominal de la sección
         """
         try:
-            self.set_limit_plane_by_force(force)
+            self.apply_force_to_limit(force)
+            return self.internal_force
         except ConvergenceError as e:
             # Si no converge, aumentamos resolución y reintentamos
             logger.warning(f"Estancamiento detectado. Densificando malla a factor 2...")
             self.increase_resolution(2)
             try:
-                self.set_limit_plane_by_force(force)
+                self.apply_force_to_limit(force)
             except ConvergenceError as e_final:
                 # Si vuelve a fallar, devolvemos lo mejor que tengamos
                 logger.error("No se logró convergencia tras densificar. Devolviendo mejor aproximación.")
                 return e_final.best_force
-        return self.force_i
 
-    def get_design_force(self, force: Force) -> Force:
+    def get_design_force(self, force) -> Force:
 
         limit_factor = 1
 
@@ -408,16 +393,17 @@ class ReinforcementConcreteSectionBase:
             phi = 0.65
             limit_factor = min(1, self.get_Pd_max() / (phi * nominal.N))
 
-        print(f"limit_factor: {limit_factor} - phi: {phi}")
+        logger.debug(f"limit_factor: {limit_factor} - phi: {phi}")
         return limit_factor * phi * nominal
 
     def get_rel(self, force):
-        return force.mod / self.get_design_force(force).mod
+        force_d = self.get_design_force(force)
+        return force.mod / force_d.mod
 
 
 class RectangularRCSectionBase(ReinforcementConcreteSectionBase):
 
-    def __init__(self, concrete, steel, b, h, bars, stirrups=None, div_y=None, div_z=None):
+    def __init__(self, concrete, steel, b, h, bars, stirrups=None, y_grid_size=None, z_grid_size=None):
         """
             Clase para la construcción de una sección de hormigón armado rectangular.
         @param concrete: Material que define las propiedades del hormigón
@@ -433,36 +419,37 @@ class RectangularRCSectionBase(ReinforcementConcreteSectionBase):
         self.b = b
         self.h = h
 
-        if not div_z and not div_y:
+        if not z_grid_size and not y_grid_size:
             if h > b:
-                div_z = 32
+                z_grid_size = 32
             else:
-                div_y = 32
+                y_grid_size = 32
 
-        if div_z and not div_y:
-            div_y = int(h / b * div_z) & -2
-        elif div_y and not div_z:
-            div_z = int(b / h * div_y) & -2
+        if z_grid_size and not y_grid_size:
+            y_grid_size = int(h / b * z_grid_size) & -2
+        elif y_grid_size and not z_grid_size:
+            z_grid_size = int(b / h * y_grid_size) & -2
 
-        self.div_y = div_y
-        self.div_z = div_z
+        self.y_grid_size = y_grid_size
+        self.z_grid_size = z_grid_size
 
-        self._concrete_fibers_extremes = []
+        self._extreme_points = [(h/2, b/2), (-h/2, b/2), (-h/2, -b/2), (h/2, -b/2)]
 
     def increase_resolution(self, factor):
-        self.div_y = int(self.div_y * factor) & -2
-        self.div_z = int(self.div_z * factor) & -2
-        self.build(force=True)
+        self.y_grid_size = int(self.y_grid_size * factor) & -2
+        self.z_grid_size = int(self.z_grid_size * factor) & -2
+        self.build()
 
     def _build_concrete_fibers(self):
 
-        delta_y = self.h / self.div_y
-        delta_z = self.b / self.div_z
+        delta_y = self.h / self.y_grid_size
+        delta_z = self.b / self.z_grid_size
 
         self._concrete_fibers.clear()
-        self._concrete_fibers_extremes.clear()
-        for i in range(self.div_y):
-            for j in range(self.div_z):
+        self._extreme_points.clear()
+
+        for i in range(self.y_grid_size):
+            for j in range(self.z_grid_size):
 
                 y_inicial = -self.h / 2 + i * delta_y
                 z_inicial = -self.b / 2 + j * delta_z
@@ -473,19 +460,12 @@ class RectangularRCSectionBase(ReinforcementConcreteSectionBase):
 
                 self._concrete_fibers.append(fiber)
 
-                if (i == 0 or i == self.div_y - 1) and (j == 0 or j == self.div_z - 1):
-                    self._concrete_fibers_extremes.append(fiber)
+        # Configuramos barras de hormigón para ser descontadas de los esfuerzos de las barras de acero
+        for fiber in self._steel_fibers:
+            self._concrete_fibers.append(RoundFiber(self.concrete, fiber.center, fiber.diam).set_negative())
 
-        # Se descuentan las armaduras para el cálculo de las fuerzas generadas por el hormigón a compresión
-        for fiber in self.steel_fibers:
-            self.concrete_fibers.append(
-                RoundFiber(self.concrete, fiber.center, fiber.diam).set_negative()
-            )
-
-    def get_concrete_fibers_extremes(self):
-        if not self._concrete_fibers:
-            self.build()
-        return self._concrete_fibers_extremes
+    def _get_extreme_points(self):
+        return self._extreme_points
 
 
-logger = logging.getLogger(__name__)
+

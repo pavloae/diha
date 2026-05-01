@@ -29,6 +29,15 @@ class Fiber:
         self._stress = None
         self._force = None
 
+        self.negative = False
+
+    def set_negative(self):
+        self.negative = True
+        return self
+
+    def get_points(self):
+        return [self.center]
+
     @property
     def strain(self):
         return self._strain
@@ -45,9 +54,8 @@ class Fiber:
 
     @property
     def stress(self):
-        if self._stress is None:
-            self._stress = self.material.get_stress(self.strain)
-        return self._stress
+        stress = self.material.get_stress(self.strain)
+        return -stress if self.negative else stress
 
     @property
     def force(self):
@@ -60,11 +68,6 @@ class Fiber:
     def plot(self, ax, color=None):
         pass
 
-    def set_negative(self):
-        if self._area > 0:
-            self._area *= -1
-        return self
-
 
 class RectFiber(Fiber):
 
@@ -72,6 +75,14 @@ class RectFiber(Fiber):
         super().__init__(material, center, dy * dz)
         self.dy = dy
         self.dz = dz
+
+    def get_points(self):
+        return [
+            Point2D(self.center.y + .5 * self.dy, self.center.z + .5 * self.dz),
+            Point2D(self.center.y + .5 * self.dy, self.center.z - .5 * self.dz),
+            Point2D(self.center.y - .5 * self.dy, self.center.z + .5 * self.dz),
+            Point2D(self.center.y - .5 * self.dy, self.center.z - .5 * self.dz),
+        ]
 
     def plot(self, ax, color=None):
         y0, z0 = self.center[0] - self.dy / 2, self.center[1] - self.dz / 2

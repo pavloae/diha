@@ -18,7 +18,7 @@ class SectionBuilder:
             return RectangularRCSectionBase(
                 concrete, steel, b, h, bars,
                 stirrups=properties.get('stirrups', None),
-                div_y=properties.get('div_y', None), div_z=properties.get('div_z', None)
+                y_grid_size=properties.get('div_y', None), z_grid_size=properties.get('div_z', None)
             )
         else:
             raise NotImplementedError("La sección %s no está implementada" % section_dict["type"])

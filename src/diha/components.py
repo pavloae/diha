@@ -116,142 +116,215 @@ class Force:
 
 class StrainPlane:
 
-    def __init__(self, theta=0, kappa=0, xo=0):
+    def __init__(self, xo=0, ky=0, kz=0):
         """
-            Define un plano de deformaciones que puede desplazarse sobre el eje "x" que define el eje de la barra,
-            girar alrededor del mismo un ángulo theta entre 0 y 2 pi, e inclinarse girando sobre un eje horizontal
-            paralelo al eje neutro de la sección.
+            Construye un plano de deformaciones específicas para una sección de un elemento estructural
 
-        @param theta: Ángulo que forma el eje positivo de giro del plano respecto al eje "z" positivo medido en sentido
-        antihorario. Un valor real entre 0 y 2 pi.
-        @param kappa: Pendiente del plano de deformaciones. Valor real positivo entre 0 (horizontal) y pi/2 (vertical).
-        @param xo: Desplazamiento del plano de deformaciones del centro de coordenadas en sentido vertical.
+        :param xo: Valor de la deformación específica en el baricentro de la sección (y=0, z=0)
+        :param ky: Pendiente del plano para z=0
+        :param kz: Pendiente del plano para y=0
         """
         super().__init__()
-
-        # Angulo entre el vector nn (eje neutro) y el eje "z" positivo
-        self._theta = None
-        self._cos_theta = None
-        self._sin_theta = None
-
-        # Escalar que define la máxima pendiente del plano de deformaciones (curvatura)
-        self._kappa = kappa
-
-        # Escalar que define la coordenada del eje "x" donde se intersecta con el plano
-        self._xo = xo
-
-        # Vector unitario normal al plano de deformaciones
-        self._n = None
-
-        # Vector unitario que define la dirección del eje neutro
-        self._nn = None
-
-        # Vector que define el desplazamiento del eje neutro.
-        self._r = None
-
-        self.theta = theta
+        self.xo = xo
+        self.ky = ky
+        self.kz = kz
 
     @property
-    def theta(self):
-        return self._theta
-
-    @theta.setter
-    def theta(self, theta):
-        self._nn = None
-        self._n = None
-        self._r = None
-        self._theta = norm_ang(theta)
-        self._cos_theta = math.cos(self._theta)
-        self._sin_theta = math.sin(self.theta)
-
-    @property
-    def kappa(self):
-        return self._kappa
-
-    @kappa.setter
-    def kappa(self, kappa):
-        self._n = None
-        self._r = None
-        self._kappa = kappa
-
-    @property
-    def xo(self):
-        return self._xo
-
-    @xo.setter
-    def xo(self, xo):
-        self._r = None
-        self._xo = xo
+    def k(self):
+        if self.ky == 0 and self.kz == 0:
+            return 0
+        return math.sqrt(self.ky ** 2 + self.kz ** 2)
 
     @property
     def n(self):
-        if self._n is None:
-            alpha = np.arctan(self.kappa)
-            nyz = np.sin(alpha)
-            self._n = np.array([np.cos(alpha), nyz * np.cos(self.theta), nyz * np.sin(self.theta)])
-        return self._n
+        return [self.kz, -self.ky]
+
+    @property
+    def n_u(self):
+        norm = math.sqrt(sum(x ** 2 for x in self.n))
+        return [val / norm for val in self.n]
 
     @property
     def nn(self):
-        if self._nn is None:
-            self._nn = np.array([0, -np.sin(self.theta), np.cos(self.theta)])
-
-        return self._nn
+        return [self.ky, self.kz]
 
     @property
     def r(self):
-        if self._r is None:
-            p = np.cross(self.n, self.nn)
-            if p[0] != 0:
-                factor = self.xo / p[0]
-                pe = factor * p
-                self._r = np.array([self.xo, 0, 0]) - pe
-            else:
-                self._r = np.array([0, 0, 0])
-        return self._r
+        if math.isclose(0, self.k):
+            raise ValueError("No se puede determinar r: El plano no tiene pendiente.")
+        f = self.xo / self.k
+        return [f * val for val in self.n_u]
 
-    def get_dist_nn_cg(self, point):
+    @property
+    def alpha(self):
         """
-            Calcula la distancia que hay entre el punto y el eje baricéntrico paralelo al eje neutro.
-        @param point: Un punto en dos o tres dimensiones.
-        @return: La distancia entre el punto y el eje baricéntrico paralelo al neutro de la sección, en mm.
+            Propiedad que define el ángulo de inclinación del plano en la dirección de máxima pendiente con un valor
+            entre [0, pi/2)
+
+            Se considera que el plano puede pivotear alrededor de su eje horizontal (+z para un plano horizontal) desde
+            cero hasta pi/2. Esto en conjunto con el angulo theta del plano entre [-pi, pi] permitiría barrer todos los
+            posibles planos de deformación.
+
+        :return: El ángulo del plano en radianes
+        """
+        return math.atan(self.k)
+
+    @property
+    def nn_g(self):
+        if self.ky == 0 and self.kz == 0:
+            return 0, 1
+        return self.ky, self.kz
+
+    @property
+    def nn_g_u(self):
+        k = self.k
+        return self.nn_g[0] / k, self.nn_g[1] / k
+
+    @property
+    def theta(self):
+        if self.ky == 0 and self.kz == 0:
+            return 0
+        return math.atan2(-self.ky, self.kz)
+
+    @theta.setter
+    def theta(self, val):
+        k = self.k
+        self.ky = -k * math.sin(val)
+        self.kz = k * math.cos(val)
+
+    def set_params(self, theta=None, kappa=None, xo=None):
+        self.xo = xo or self.xo
+        kappa = kappa or self.k
+        theta = theta or self.theta
+        self.ky = -kappa * math.sin(theta)
+        self.kz = kappa * math.cos(theta)
+        return self
+
+    def get_x(self, y, z):
+        """
+            Devuelve la deformación específica para un punto del plano x=0
+
+        :param y: Coordenada del punto en el eje y
+        :param z: Coordenada del punto en el eje z
+        :return: La deformación específica como la coordenada del plano en el eje x
+        """
+        return self.xo + self.ky * z - self.kz * y
+
+    def strain(self, x):
+        """
+            Mueve el plano de deformaciones específicas en la cantidad indicada
+        :param x: La deformación específica a incrementar
+        """
+        self.xo += x
+
+    def rotate(self, theta):
+        """
+        Rota el vector de curvaturas (ky, kz) un ángulo theta. El efecto es un giro del plano de deformaciones alrededor
+        del eje x en sentido antihorario un ángulo theta.
+
+        :param theta:   El ángulo en radianes
+        """
+        c = math.cos(theta)
+        s = math.sin(theta)
+
+        # theta = self.theta + theta
+
+
+        # Rotación de coordenadas estándar para los componentes de la pendiente
+        new_ky = self.ky * c - self.kz * s
+        new_kz = self.ky * s + self.kz * c
+
+        self.ky = new_ky
+        self.kz = new_kz
+
+        return self
+
+    def tilt(self, alpha):
+        """
+        Aumenta la pendiente (curvatura) del plano en una magnitud alpha.
+        Se mantiene fijo el xo y se pivota el plano en la dirección de máxima pendiente
+
+        :param alpha: Un ángulo en radianes en el rango [-pi/2, pi/2]
         """
 
-        if isinstance(point, Point2D):
-            point = [0, point.y, point.z]
+        if not (-math.pi / 2 <= alpha <= math.pi / 2):
+            raise ValueError("El valor del ángulo alpha debe estar entre [-pi/2, pi/2]")
 
-        return point[1] * self._cos_theta + point[2] * self._sin_theta
+        # Si no hay pendiente, inclinamos arbitrariamente respecto al eje z
+        if self.ky == 0 and self.kz == 0:
+            self.kz = math.tan(alpha)
+            return self
 
-    def get_dist_nn(self, point):
+        k = math.tan(self.alpha + alpha)
+        factor = k / self.k
+        self.ky *= factor
+        self.kz *= factor
+
+        return self
+
+    def from_points_and_theta(self, p1, p2, theta):
         """
-            Calcula la distancia de que hay entre el punto y el eje neutro de la sección, o el eje baricéntrico en caso
+        Define el plano a partir de dos puntos y la dirección del eje neutro.
+
+        :param p1: Tupla (x, y, z) del primer punto
+        :param p2: Tupla (x, y, z) del segundo punto
+        :param theta: Ángulo del eje neutro
+        :return: Instancia de StrainPlane2
+        """
+        eps1, y1, z1 = p1
+        eps2, y2, z2 = p2
+
+        d1 = self.get_dist(y1, z1, theta)
+        d2 = self.get_dist(y2, z2, theta)
+
+        if math.isclose(d1, d2, abs_tol=1e-12):
+            raise ValueError("Los puntos definen una línea paralela al eje neutro para el theta indicado")
+
+        k = -(eps2 - eps1) / (d2 - d1)
+
+        self.ky = -k * math.sin(theta)
+        self.kz = k * math.cos(theta)
+        self.xo = eps1 + self.kz * y1 - self.ky * z1
+
+    @staticmethod
+    def get_dist(y, z, theta):
+        """
+            Obtiene la mínima distancia de un punto de coordenadas (y, z) al eje neutro baricéntrico. Si la distancia es
+            positiva el punto está del lado del eje que produciría compresión
+
+        :param y: Coordenada del punto en el eje y
+        :param z: Coordenada del punto en el eje z
+        :param theta: Angulo del eje neutro con el eje +z.
+        :return: La distancia del punto al eje neutro
+        """
+        return y * math.cos(theta) + z * math.sin(theta)
+
+    def get_dist_nn(self, y, z):
+        """
+            Calcula la distancia que hay entre el punto y el eje neutro de la sección, o el eje baricéntrico en caso
             de que el plano sea horizontal. La distancia se toma positiva si la fibra se encuentra del lado del eje
             neutro donde una curvatura positiva genera compresión.
 
-        @param point: Un punto en dos o tres dimensiones.
+        @param point: Un punto en dos dimensiones.
         @return: La distancia entre el punto y el eje neutro de la sección, en mm.
         """
-        if isinstance(point, Point2D):
-            point = [0, point.y, point.z]
+        if math.isclose(0, self.k) and math.isclose(0, self.xo):
+            return 0
 
-        s = point - self.r
-        return s[1] * self._cos_theta + s[2] * self._sin_theta
+        elif math.isclose(0, self.k):
+            return StrainPlane.get_dist(y, z, self.theta)
 
-    def get_strain(self, point):
-        """
-            Obtiene la deformación específica de un punto determinada por el plano de deformación.
+        r = self.r
+        yr = y - r[0]
+        zr = z - r[1]
 
-        @param point: Un vector en tres dimensiones sobre el plano YZ
-        @return: La deformación específica. Positiva para estiramiento y negativa para acortamiento.
-        """
-
-        return self.xo - self.kappa * self.get_dist_nn_cg(point)
+        return StrainPlane.get_dist(yr, zr, self.theta)
 
     def __repr__(self):
-        return f"StrainPlane(theta={self.theta}, kappa={self.kappa}, xo={self.xo})"
+        return f"StrainPlane(theta={self.theta}, kappa={self.k}, xo={self.xo})"
 
     def __str__(self):
-        return f"theta = {self.theta:3.2f} rad - \u03BA = {100 * self.kappa:.3f} % - xo = {1000 * self.xo:.3f} \u2030"
+        return f"theta = {self.theta:3.2f} rad - \u03BA = {100 * self.k:.3f} % - xo = {1000 * self.xo:.3f} \u2030"
 
 
 class Stirrups:
